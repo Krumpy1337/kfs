@@ -1,16 +1,9 @@
 # kfs
 
-`kfs3` — 32 GiB+ cluster-based filesystem for kOS, written in pure K.
+kfs3 cluster filesystem for kOS, written in K.
 
-## Design
+Uses 4 KiB clusters (8 sectors each) with a 32-bit allocation table sized from the underlying block device (tested from 16 MiB up to 32 GiB). Formatting is instant because FAT sectors are zeroed lazily as clusters get allocated.
 
-- 4 KiB clusters (8 x 512 B sectors) with a 32-bit cluster allocation table
-- Dynamic FAT sizing from block device capacity (16 MiB up to 32 GiB+)
-- O(1) lazy FAT sector initialization on format
-- 256 directory entries with native Unix `chmod` permission bits
-- Streaming file descriptors (`kfs3_open`, `kfs3_read`, `kfs3_write`, `kfs3_seek`, `kfs3_close`)
-
-## Layout
-
-- `src/kfs.k` — superblock, FAT cache, cluster chains, and FD I/O
-- `src/vfs.k` — path resolution, directories, and VFS layer
+Files:
+- `src/kfs.k`: superblock, FAT cache, cluster chains, and streaming FD I/O (`kfs3_open/read/write/seek/close`)
+- `src/vfs.k`: path resolution, directories, and 256-entry VFS table with Unix mode bits
