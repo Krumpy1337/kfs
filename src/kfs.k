@@ -69,22 +69,19 @@ void kfs3_write_super() {
     kfs_put_u32(36, kfs3_next_free);
     kfs_put_u32(40, kfs3_used_cl);
     kfs_put_u32(44, kfs3_fat_zeroed);
-    let ok = blk_write_sector(KFS_SUPER_LBA, kfs_sec);
-    assert(ok);
+    if (!blk_write_sector(KFS_SUPER_LBA, kfs_sec)) { return; }
 }
 
 void kfs3_fat_load(int fsec) {
     if (kfs3_fat_cached == fsec) { return; }
     if (fsec >= kfs3_fat_zeroed) {
         kfs_zero_buf(kfs3_fat_buf);
-        let ok = blk_write_sector(KFS3_FAT_LBA + fsec, kfs3_fat_buf);
-        assert(ok);
+        if (!blk_write_sector(KFS3_FAT_LBA + fsec, kfs3_fat_buf)) { return; }
         kfs3_fat_zeroed = fsec + 1;
         kfs3_fat_cached = fsec;
         return;
     }
-    let ok = blk_read_sector(KFS3_FAT_LBA + fsec, kfs3_fat_buf);
-    assert(ok);
+    if (!blk_read_sector(KFS3_FAT_LBA + fsec, kfs3_fat_buf)) { kfs_zero_buf(kfs3_fat_buf); return; }
     kfs3_fat_cached = fsec;
 }
 
@@ -102,8 +99,7 @@ void kfs3_fat_set(int cl, int val) {
     let off = (cl & 127) * 4;
     kfs3_fat_load(fsec);
     kfs_put_u32_buf(kfs3_fat_buf, off, val);
-    let ok = blk_write_sector(KFS3_FAT_LBA + fsec, kfs3_fat_buf);
-    assert(ok);
+    if (!blk_write_sector(KFS3_FAT_LBA + fsec, kfs3_fat_buf)) { return; }
 }
 
 int kfs3_alloc_cluster() {
@@ -145,6 +141,7 @@ void kfs3_free_chain(int start_cl) {
 }
 
 void kfs3_write_cluster(int cl, u8* src, int rem) {
+    if (cl < 2 || cl >= kfs3_total_cl + 2) { return; }
     let base_lba = kfs3_data_lba + (cl - 2) * KFS3_CL_SECS;
     let s = 0;
     let steps = 0;
@@ -152,14 +149,12 @@ void kfs3_write_cluster(int cl, u8* src, int rem) {
         steps = steps + 1;
         if (s >= KFS3_CL_SECS || rem <= 0) { return; }
         if (rem >= 512) {
-            let ok = blk_write_sector(base_lba + s, (u8*)((int)src + s * 512));
-            assert(ok);
+            if (!blk_write_sector(base_lba + s, (u8*)((int)src + s * 512))) { return; }
             rem = rem - 512;
         } else {
             kfs_zero_sec();
             buf_copy(kfs_sec, (u8*)((int)src + s * 512), rem);
-            let ok = blk_write_sector(base_lba + s, kfs_sec);
-            assert(ok);
+            if (!blk_write_sector(base_lba + s, kfs_sec)) { return; }
             rem = 0;
         }
         s = s + 1;
@@ -168,14 +163,14 @@ void kfs3_write_cluster(int cl, u8* src, int rem) {
 }
 
 void kfs3_read_cluster(int cl, u8* dst, int rem) {
+    if (cl < 2 || cl >= kfs3_total_cl + 2) { return; }
     let base_lba = kfs3_data_lba + (cl - 2) * KFS3_CL_SECS;
     let s = 0;
     let steps = 0;
     while (steps < limit_swatch()) {
         steps = steps + 1;
         if (s >= KFS3_CL_SECS || rem <= 0) { return; }
-        let ok = blk_read_sector(base_lba + s, kfs_sec);
-        assert(ok);
+        if (!blk_read_sector(base_lba + s, kfs_sec)) { return; }
         let cp = rem;
         if (cp > 512) { cp = 512; }
         buf_copy((u8*)((int)dst + s * 512), kfs_sec, cp);
@@ -215,7 +210,7 @@ void kfs3_read_chain(int start_cl, u8* dst, int len) {
     let steps = 0;
     while (steps < limit_kfs_clusters()) {
         steps = steps + 1;
-        if (off >= len || cl < 2 || cl >= KFS3_EOF) { return; }
+        if (off >= len || cl < 2 || cl >= kfs3_total_cl + 2 || cl >= KFS3_EOF) { return; }
         let rem = len - off;
         if (rem > KFS3_CL_BYTES) { rem = KFS3_CL_BYTES; }
         kfs3_read_cluster(cl, (u8*)((int)dst + off), rem);
@@ -232,8 +227,7 @@ void kfs_write_dir_sec(int sec_idx, int base_slot) {
     while (steps < limit_swatch()) {
         steps = steps + 1;
         if (i >= 8) {
-            let ok = blk_write_sector(KFS3_DIR_LBA + sec_idx, kfs_sec);
-            assert(ok);
+            if (!blk_write_sector(KFS3_DIR_LBA + sec_idx, kfs_sec)) { return; }
             return;
         }
         let s = base_slot + i;
@@ -347,6 +341,19 @@ void kfs3_clear_slots() {
     k_warn_limit("kfs3_clr");
 }
 
+void kfs3_zero_dirs() {
+    kfs_zero_sec();
+    let d = 0;
+    let steps = 0;
+    while (steps < limit_kfs_dirs()) {
+        steps = steps + 1;
+        if (d >= KFS3_DIR_SECS) { return; }
+        if (!blk_write_sector(KFS3_DIR_LBA + d, kfs_sec)) { return; }
+        d = d + 1;
+    }
+    k_warn_limit("kfs3_zdirs");
+}
+
 void kfs3_format() {
     let total_secs = (int)blk_total_sectors;
     if (total_secs < 4096) { total_secs = 32768; }
@@ -365,6 +372,7 @@ void kfs3_format() {
     kfs3_fat_zeroed = 0;
     kfs3_fat_cached = -1;
     kfs3_clear_slots();
+    kfs3_zero_dirs();
     kfs3_write_super();
 }
 
@@ -385,6 +393,11 @@ void kfs_init() {
         kfs3_used_cl = kfs_get_u32(40);
         kfs3_fat_zeroed = kfs_get_u32(44);
         kfs_load_all();
+        return;
+    }
+    if (blk_mode != 2) {
+        kfs_mounted = 0;
+        vfs_init();
         return;
     }
     kfs3_format();
